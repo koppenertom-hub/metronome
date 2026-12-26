@@ -81,6 +81,26 @@ label{display:block;font-size:.88rem;color:var(--muted);margin-block-end:4px}
 .trainer-status{color:var(--accent);min-block-size:1.2rem;margin-block-start:6px}
 .hidden{display:none}
 kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:.85em}
+
+/* full-screen score mode */
+.fsOnly{display:none}
+body.fs .fsOnly{display:inline-block}
+body.fs main{max-inline-size:none;padding:0 6px 30px}
+body.fs h1,body.fs .sub,body.fs main>section.card:not(.sticky):not(#scoreCard){display:none}
+body.fs #scoreCard{padding:6px 0;border:0;background:transparent;margin:0}
+body.fs #scoreCard>.row,body.fs #scoreCard>p.hint{display:none}
+body.fs .pages{gap:8px}
+body.fs .sticky{padding:6px 10px;border-radius:0 0 12px 12px;margin:0 -6px 4px;padding-top:max(6px,env(safe-area-inset-top))}
+body.fs .sticky>input[type=range],body.fs .sticky #rewBtn,body.fs .sticky #tapBtn,body.fs .sticky #m1,body.fs .sticky #p1{display:none}
+body.fs .transport{gap:10px;flex-wrap:nowrap}
+body.fs .tempo .num{font-size:1.7rem}
+body.fs .tempo .unit{font-size:.8rem}
+body.fs .sticky .row{margin-block-start:0!important;gap:6px}
+body.fs button{padding:6px 10px}
+body.fs button.primary{padding:8px 20px;font-size:1.05rem}
+body.fs .where{min-inline-size:0;font-size:.85rem}
+body.fs .where b{font-size:.95rem}
+@media (max-width:700px){ body.fs .beats{display:none} body.fs .tempo .unit{display:none} }
 </style>
 </head>
 <body>
@@ -99,6 +119,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:.85em
       <div class="row">
         <button class="primary" id="startBtn">Start</button>
         <button id="rewBtn" title="Back to the beginning">⏮ Beginning</button>
+        <button id="fsExit" class="fsOnly" title="Exit full screen (Esc)">✕ Exit</button>
       </div>
       <div class="status">
         <div class="beats" id="beats"></div>
@@ -129,11 +150,11 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:.85em
         <div class="field"><label for="tsSel">Time signature</label><select id="tsSel"></select></div>
         <div class="field"><label for="pickSel">Pickup before bar 1</label><select id="pickSel"></select></div>
       </div>
-      <div class="row"><button id="pdfBtn" class="hidden">⤓ Save as PDF</button><button id="editBtn">✎ Fix bars</button><button id="newBtn">Load another piece</button></div>
+      <div class="row"><button id="pdfBtn" class="hidden">⤓ Save as PDF</button><button id="fsBtn">⛶ Full screen</button><button id="editBtn">✎ Fix bars</button><button id="newBtn">Load another piece</button></div>
     </div>
     <p class="hint hidden" id="editHint" style="margin-block-end:10px">Fix bars: click on a missing barline to <b>add</b> one, or click right next to a wrong barline to <b>remove</b> it. Click <i>Done</i> when finished.</p>
     <div class="pages" id="pages"></div>
-    <p class="hint">Click a bar to start from there. With <i>Loop a section</i> on, click the first bar, then the last bar. Shortcuts: <kbd>Space</kbd> start/stop · <kbd>↑</kbd>/<kbd>↓</kbd> tempo ±1 · <kbd>T</kbd> tap · <kbd>Home</kbd> beginning</p>
+    <p class="hint">Click a bar to start from there. With <i>Loop a section</i> on, click the first bar, then the last bar. Shortcuts: <kbd>Space</kbd> start/stop · <kbd>↑</kbd>/<kbd>↓</kbd> tempo ±1 · <kbd>T</kbd> tap · <kbd>Home</kbd> beginning · <kbd>F</kbd> full screen</p>
   </section>
 
   <section class="card hidden" id="textCard">
@@ -355,7 +376,6 @@ function horizontalOnly(g,W,H){
     } }
   return out;
 }
-
 
 // ===== Photo clean-up: adaptive threshold + deskew =====
 function binarize(g,W,H){
@@ -814,10 +834,25 @@ function dewarp(g,W,H){
   }
 
   // ---------------- audio ----------------
-  function ensureAudio(){
-    if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)(); master=ctx.createGain(); master.connect(ctx.destination); }
-    master.gain.value=Math.pow($("vol").value/100,1.5); if(ctx.state==="suspended") ctx.resume();
+  let unlockEl=null, wakeLock=null;
+  function silentWav(){ // 0.5 s of silence, used to switch iPhone audio to "media" so the silent switch does not mute it
+    const n=4000,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i));};
+    w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVE");w(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+    v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
+    return URL.createObjectURL(new Blob([b],{type:"audio/wav"}));
   }
+  function ensureAudio(){
+    try{ if(navigator.audioSession) navigator.audioSession.type="playback"; }catch(e){}
+    if(!unlockEl){ try{ unlockEl=new Audio(silentWav()); unlockEl.loop=true; unlockEl.setAttribute("playsinline",""); }catch(e){} }
+    if(unlockEl){ const pr=unlockEl.play(); if(pr&&pr.catch) pr.catch(()=>{}); }
+    if(!ctx){ ctx=new (window.AudioContext||window.webkitAudioContext)(); master=ctx.createGain(); master.connect(ctx.destination); }
+    if(ctx.state!=="running") ctx.resume();
+    try{ const b=ctx.createBuffer(1,1,22050), s=ctx.createBufferSource(); s.buffer=b; s.connect(ctx.destination); s.start(0); }catch(e){}
+    master.gain.value=Math.pow($("vol").value/100,1.5);
+    if("wakeLock" in navigator && !wakeLock){ navigator.wakeLock.request("screen").then(l=>{wakeLock=l; l.addEventListener("release",()=>{wakeLock=null;});}).catch(()=>{}); }
+  }
+  function releaseExtras(){ if(unlockEl) unlockEl.pause(); if(wakeLock){ wakeLock.release().catch(()=>{}); wakeLock=null; } }
+  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && running){ if(ctx&&ctx.state!=="running") ctx.resume(); ensureAudio(); } });
   function sound(time,level){
     const type=$("sound").value, g=ctx.createGain(); g.connect(master);
     const peak= level===3?0.9: level===2?1.0: level===1?0.62:0.28;
@@ -921,7 +956,7 @@ function dewarp(g,W,H){
     timer=setInterval(scheduler,25); scheduler(); $("startBtn").textContent="Stop"; raf=requestAnimationFrame(draw);
   }
   function stop(){
-    running=false; if(timer) clearInterval(timer); timer=null; cancelAnimationFrame(raf); $("startBtn").textContent="Start";
+    running=false; releaseExtras(); if(timer) clearInterval(timer); timer=null; cancelAnimationFrame(raf); $("startBtn").textContent="Start";
     [...$("beats").children].forEach(d=>d.classList.remove("on"));
     if(lastBar>=0 && bars[lastBar] && bars[lastBar].el) bars[lastBar].el.classList.remove("now"); lastBar=-1;
     document.querySelectorAll(".cursor").forEach(c=>c.classList.remove("show")); $("countin").classList.remove("show"); curEvt=null; vis.length=0;
@@ -950,6 +985,21 @@ function dewarp(g,W,H){
   $("loopFrom").addEventListener("change",e=>{ loopFrom=+e.target.value; if(loopTo<loopFrom){loopTo=loopFrom;$("loopTo").value=loopTo;} paintStatic(); restart(); });
   $("loopTo").addEventListener("change",e=>{ loopTo=+e.target.value; if(loopTo<loopFrom){loopFrom=loopTo;$("loopFrom").value=loopFrom;} paintStatic(); restart(); });
   $("trChk").addEventListener("change",restart);
+  function enterFs(){
+    if(editing) $("editBtn").click();
+    document.body.classList.add("fs");
+    const el=document.documentElement, rq=el.requestFullscreen||el.webkitRequestFullscreen;
+    if(rq){ try{ const pr=rq.call(el); if(pr&&pr.catch) pr.catch(()=>{}); }catch(e){} }
+    setTimeout(()=>{ const b=(lastBar>=0&&bars[lastBar])?bars[lastBar]:null; if(b&&b.el) autoScroll(b); else $("scoreCard").scrollIntoView({block:"start"}); },150);
+  }
+  function exitFs(){
+    document.body.classList.remove("fs");
+    const fe=document.fullscreenElement||document.webkitFullscreenElement, ex=document.exitFullscreen||document.webkitExitFullscreen;
+    if(fe&&ex){ try{ const pr=ex.call(document); if(pr&&pr.catch) pr.catch(()=>{}); }catch(e){} }
+  }
+  $("fsBtn").addEventListener("click",enterFs);
+  $("fsExit").addEventListener("click",exitFs);
+  ["fullscreenchange","webkitfullscreenchange"].forEach(ev=>document.addEventListener(ev,()=>{ if(!(document.fullscreenElement||document.webkitFullscreenElement)) document.body.classList.remove("fs"); }));
   document.addEventListener("keydown",e=>{
     const tg=e.target; if(tg.tagName==="SELECT"||(tg.tagName==="INPUT"&&tg.type==="file")) return;
     if(e.code==="Space"){ e.preventDefault(); running?stop():start(); }
@@ -957,6 +1007,8 @@ function dewarp(g,W,H){
     else if(e.code==="ArrowDown"){ e.preventDefault(); setBpm(bpm-1,true); }
     else if(e.key==="t"||e.key==="T"){ tap(); }
     else if(e.code==="Home"){ e.preventDefault(); $("rewBtn").click(); }
+    else if(e.key==="f"||e.key==="F"){ if($("scoreCard").classList.contains("hidden")) return; document.body.classList.contains("fs")?exitFs():enterFs(); }
+    else if(e.code==="Escape"&&document.body.classList.contains("fs")){ exitFs(); }
   });
 
   load(); setTimeSig("4/4"); setBpm(90,true);
