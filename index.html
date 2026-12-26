@@ -8,6 +8,7 @@
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
 :root{
   --bg:#f6f1ea; --card:#fffdf9; --ink:#2b2118; --muted:#7a6a5a; --accent:#a0522d; --accent-ink:#ffffff;
@@ -80,6 +81,12 @@ label{display:block;font-size:.88rem;color:var(--muted);margin-block-end:4px}
 .modes button.active span{color:var(--accent-ink)}
 .trainer-status{color:var(--accent);min-block-size:1.2rem;margin-block-start:6px}
 .hidden{display:none}
+.notesDrop{border:2px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--muted)}
+.notesDrop.over{border-color:var(--accent);background:rgba(160,82,45,.06)}
+.notesDrop strong{color:var(--ink);font-weight:normal;display:block;margin-block-end:6px}
+#notesInfo{margin-block-start:10px;font-size:1rem}
+#notesInfo.warn{color:var(--accent)}
+#notesInfo b{font-weight:normal;font-style:italic}
 kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:.85em}
 
 /* full-screen score mode */
@@ -119,6 +126,7 @@ body.fs .where b{font-size:.95rem}
       <div class="row">
         <button class="primary" id="startBtn">Start</button>
         <button id="rewBtn" title="Back to the beginning">⏮ Beginning</button>
+        <button id="notesBtn" class="hidden" title="Play the notes on/off (N)">♪ Notes</button>
         <button id="fsExit" class="fsOnly" title="Exit full screen (Esc)">✕ Exit</button>
       </div>
       <div class="status">
@@ -163,6 +171,32 @@ body.fs .where b{font-size:.95rem}
     <textarea id="ocrOut" rows="6" readonly style="inline-size:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px"></textarea>
     <div class="row" style="margin-block-start:8px"><button id="copyBtn">Copy text</button><button id="txtBtn">Save as text file</button><span class="hint" id="copyMsg" style="margin:0"></span></div>
     <p class="hint">Titles, composer, tempo and other words are converted to text. The notes themselves stay as a picture. The saved PDF includes this text, so it is searchable and the tempo is found straight away next time.</p>
+  </section>
+
+  <section class="card" id="notesCard">
+    <h2>Play the notes</h2>
+    <div class="notesDrop" id="notesDrop">
+      <strong>Add a note file for this piece</strong>
+      MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid) – the notes then play along at your tempo, bar by bar with the score
+      <div style="margin-block-start:10px"><input type="file" id="notesIn"></div>
+    </div>
+    <div id="notesInfo" class="v">No note file loaded yet.</div>
+    <div class="grid hidden" id="notesOpts" style="margin-block-start:12px">
+      <div>
+        <label class="check"><input type="checkbox" id="notesChk" checked> Play the notes</label>
+        <label class="check"><input type="checkbox" id="melChk" checked> Melody</label>
+        <label class="check"><input type="checkbox" id="accChk" checked> Accompaniment &amp; bass</label>
+      </div>
+      <div>
+        <label class="check"><input type="checkbox" id="clickChk" checked> Metronome clicks while the notes play</label>
+        <div class="field" style="margin-block-start:6px"><label for="notesVol">Notes volume</label><input type="range" id="notesVol" min="0" max="100" value="75"></div>
+      </div>
+      <div>
+        <div class="field"><label for="octSel">Pitch</label><select id="octSel"><option value="-1">One octave lower</option><option value="0" selected>As written in the file</option><option value="1">One octave higher</option></select></div>
+        <div class="row" style="margin-block-start:10px"><button id="notesClear" class="hidden">Remove note file</button></div>
+      </div>
+    </div>
+    <p class="hint">Tip: turn off <i>Melody</i> to play the tune yourself over the accompaniment, or turn off <i>Accompaniment</i> to hear just the tune. The file is remembered for this score, so you only add it once per device. Free note files: MuseScore.com, the Mutopia Project, or export from MuseScore (it can also import a PDF).</p>
   </section>
 
   <section class="card">
@@ -717,6 +751,7 @@ function dewarp(g,W,H){
     $("pdfBtn").classList.toggle("hidden", !isImage);
     if (isImage) $("loadMsg").textContent += " Your picture has been converted to a score page – use “Save as PDF” to keep it.";
     setWhere("Ready","Press Start");
+    notesForScore();
   }
 
   // ---------------- bars: beats, numbering ----------------
@@ -874,6 +909,212 @@ function dewarp(g,W,H){
     return $("subChk").checked ? 0 : -1;
   }
 
+  // ---------------- notes: load a MusicXML / MIDI file and play it in time ----------------
+  let NOTES=null;            // {name, measures:[[{on,dur,midi,mel}]], ts:"3/4"|null, count}
+  let notesOut=null, notesBody=null, notesLive=[], freeMeasure=0;
+  const ksCache={};
+  const NOTES_KEY="score-metronome-notes:";
+  function notesOn(){ return !!NOTES && $("notesChk").checked; }
+  function clicksOn(){ return !notesOn() || $("clickChk").checked; }
+  function noteChain(){
+    if(notesOut) return;
+    notesOut=ctx.createGain(); notesBody=ctx.createBiquadFilter(); notesBody.type="lowpass"; notesBody.frequency.value=3800; notesBody.Q.value=0.4;
+    const warm=ctx.createBiquadFilter(); warm.type="peaking"; warm.frequency.value=220; warm.Q.value=1.1; warm.gain.value=4;
+    notesOut.connect(warm); warm.connect(notesBody); notesBody.connect(master);
+    setNotesVol();
+  }
+  function setNotesVol(){ if(notesOut) notesOut.gain.value=Math.pow($("notesVol").value/100,1.4)*1.3; }
+  // plucked-string tone (Karplus–Strong), cached per pitch
+  function ksBuffer(midi){
+    if(ksCache[midi]) return ksCache[midi];
+    const sr=ctx.sampleRate, f=440*Math.pow(2,(midi-69)/12), N=Math.max(2,Math.round(sr/f-0.5)), f0=sr/(N+0.5);
+    const T=Math.max(1.6,Math.min(4.5,4.2-(midi-40)*0.05)), len=Math.floor(sr*T), rho=Math.pow(0.001,1/(f0*T*3));
+    const buf=ctx.createBuffer(1,len,sr), d=buf.getChannelData(0);
+    let prev=0; for(let i=0;i<N;i++){ const r=Math.random()*2-1; prev=prev*0.45+r*0.55; d[i]=prev; } // softened pluck
+    let mean=0; for(let i=0;i<N;i++) mean+=d[i]; mean/=N; for(let i=0;i<N;i++) d[i]-=mean;
+    for(let i=N;i<len;i++) d[i]=rho*0.5*(d[i-N]+(i-N-1>=0?d[i-N-1]:0));
+    let pk=0; for(let i=0;i<len;i++) pk=Math.max(pk,Math.abs(d[i])); if(pk>0) for(let i=0;i<len;i++) d[i]/=pk;
+    return (ksCache[midi]={buf:buf,rate:f/f0});
+  }
+  function pluck(time,dur,midi,vel){
+    const k=ksBuffer(midi), s=ctx.createBufferSource(), g=ctx.createGain();
+    s.buffer=k.buf; s.playbackRate.value=k.rate;
+    const end=time+Math.max(dur,0.12)+0.04, stopAt=Math.min(end+0.35, time+k.buf.duration/k.rate);
+    g.gain.setValueAtTime(vel,time); g.gain.setValueAtTime(vel,end); g.gain.exponentialRampToValueAtTime(0.0001,end+0.3);
+    s.connect(g); g.connect(notesOut); s.start(time); s.stop(stopAt);
+    const item={s:s,g:g,t:stopAt}; notesLive.push(item); s.onended=()=>{ const i=notesLive.indexOf(item); if(i>=0) notesLive.splice(i,1); };
+  }
+  function stopAllNotes(){
+    if(!ctx) return; const now=ctx.currentTime;
+    notesLive.forEach(n=>{ try{ n.g.gain.cancelScheduledValues(now); n.g.gain.setValueAtTime(n.g.gain.value||0.0001,now); n.g.gain.exponentialRampToValueAtTime(0.0001,now+0.06); n.s.stop(now+0.08); }catch(e){} });
+    notesLive=[];
+  }
+  function prewarmNotes(){ const sh=parseInt($("octSel").value,10)*12, seen={}; NOTES.measures.forEach(ms=>ms.forEach(n=>{ const m=n.midi+sh; if(!seen[m]&&m>=21&&m<=108){ seen[m]=1; ksBuffer(m); } })); }
+  function playMeasure(mi,time){
+    if(!notesOn() || mi<0 || mi>=NOTES.measures.length) return;
+    noteChain();
+    const q=tickDur()*ts.den/4, shift=parseInt($("octSel").value,10)*12, mel=$("melChk").checked, acc=$("accChk").checked;
+    NOTES.measures[mi].forEach(n=>{
+      if(n.mel? !mel : !acc) return;
+      const m=n.midi+shift; if(m<21||m>108) return;
+      pluck(time+n.on*q, n.dur*q, m, n.mel?0.85:0.5);
+    });
+  }
+
+  // ---- MusicXML ----
+  const STEP={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  function parseMusicXML(text){
+    const doc=new DOMParser().parseFromString(text,"application/xml");
+    if(doc.getElementsByTagName("parsererror").length) throw new Error("This file isn't valid MusicXML.");
+    if(doc.documentElement.nodeName==="score-timewise") throw new Error("This MusicXML layout (timewise) isn't supported. Export it again from your notation program.");
+    const parts=[...doc.getElementsByTagName("part")].filter(p=>p.parentNode===doc.documentElement);
+    if(!parts.length) throw new Error("No music was found in this file.");
+    const measures=[], groups={}; let tsig=null;
+    const kid=(el,name)=>{ for(const c of el.children) if(c.nodeName===name) return c; return null; };
+    const num=(el,name,def)=>{ const c=el&&kid(el,name); return c? parseFloat(c.textContent) : def; };
+    parts.forEach((part,pi)=>{
+      let div=1, trans=0; const ties={};
+      [...part.children].filter(c=>c.nodeName==="measure").forEach((meas,mi)=>{
+        if(!measures[mi]) measures[mi]=[];
+        let pos=0, last=0;
+        for(const el of meas.children){
+          if(el.nodeName==="attributes"){
+            div=num(el,"divisions",div);
+            const t=kid(el,"time"); if(t && !tsig && mi===0) tsig=num(t,"beats",4)+"/"+num(t,"beat-type",4);
+            const tr=kid(el,"transpose"); if(tr) trans=num(tr,"chromatic",0)+12*num(tr,"octave-change",0);
+          } else if(el.nodeName==="backup"){ pos-=num(el,"duration",0); }
+          else if(el.nodeName==="forward"){ pos+=num(el,"duration",0); }
+          else if(el.nodeName==="note"){
+            if(kid(el,"grace") || kid(el,"cue")) continue;
+            const d=num(el,"duration",0), isChord=!!kid(el,"chord"), on= isChord? last : pos;
+            if(!isChord){ last=pos; pos+=d; }
+            const p=kid(el,"pitch"); if(!p) continue; // rest or unpitched
+            const midi=12*(num(p,"octave",4)+1)+STEP[(kid(p,"step")||{}).textContent||"C"]+num(p,"alter",0)+trans;
+            const voice=pi+":"+((kid(el,"voice")||{}).textContent||"1");
+            const tieT=[...el.children].filter(c=>c.nodeName==="tie").map(c=>c.getAttribute("type"));
+            const key=voice+"/"+midi;
+            if(tieT.includes("stop") && ties[key]){ ties[key].dur+=d/div; if(!tieT.includes("start")) delete ties[key]; continue; }
+            const n={on:on/div,dur:d/div,midi:Math.round(midi),g:voice,mel:false};
+            measures[mi].push(n); (groups[voice]=groups[voice]||[]).push(n);
+            if(tieT.includes("start")) ties[key]=n;
+          }
+        }
+      });
+    });
+    return {measures:measures.map(m=>m||[]), ts:tsig, groups:groups};
+  }
+  // ---- compressed MusicXML (.mxl) ----
+  async function unzipMxl(buf){
+    if(!window.JSZip) throw new Error("The unpacker for .mxl files could not load. Check your internet connection, or export as uncompressed MusicXML (.musicxml).");
+    const zip=await JSZip.loadAsync(buf); let path=null;
+    const cont=zip.file("META-INF/container.xml");
+    if(cont){ const m=(await cont.async("string")).match(/full-path="([^"]+)"/); if(m) path=m[1]; }
+    if(!path) path=Object.keys(zip.files).find(f=>/\.(xml|musicxml)$/i.test(f)&&!/^META-INF/i.test(f));
+    if(!path) throw new Error("No MusicXML was found inside this .mxl file.");
+    return zip.file(path).async("string");
+  }
+  // ---- MIDI ----
+  function parseMidi(buf){
+    const v=new DataView(buf); let p=0;
+    const str=n=>{ let s=""; for(let i=0;i<n;i++) s+=String.fromCharCode(v.getUint8(p+i)); p+=n; return s; };
+    if(str(4)!=="MThd") throw new Error("This isn't a valid MIDI file.");
+    const hl=v.getUint32(p); p+=4; const ntr=v.getUint16(p+2), div=v.getUint16(p+4); p+=hl;
+    if(div&0x8000) throw new Error("This MIDI file uses a timing format that isn't supported.");
+    const notes=[]; let tsig=null;
+    for(let t=0;t<ntr && p<buf.byteLength;t++){
+      const id=str(4), len=v.getUint32(p); p+=4; const end=p+len;
+      if(id!=="MTrk"){ p=end; continue; }
+      let tick=0, run=0; const open={};
+      const vlq=()=>{ let x=0,b; do{ b=v.getUint8(p++); x=(x<<7)|(b&0x7f); }while(b&0x80); return x; };
+      while(p<end){
+        tick+=vlq(); let st=v.getUint8(p);
+        if(st<0x80) st=run; else { p++; if(st<0xf0) run=st; }
+        const type=st&0xf0, ch=st&0x0f;
+        if(st===0xff){ const mt=v.getUint8(p++), ml=vlq(); if(mt===0x58 && !tsig && tick===0) tsig=v.getUint8(p)+"/"+Math.pow(2,v.getUint8(p+1)); p+=ml; }
+        else if(st===0xf0||st===0xf7){ p+=vlq(); }
+        else if(type===0x90||type===0x80){
+          const nn=v.getUint8(p++), vel=v.getUint8(p++), key=ch+":"+nn;
+          if(type===0x90&&vel>0){ if(open[key]) open[key].end=tick; open[key]={g:t+":"+ch,midi:nn,start:tick,end:null}; notes.push(open[key]); }
+          else if(open[key]){ open[key].end=tick; delete open[key]; }
+        }
+        else if(type===0xc0||type===0xd0) p+=1; else p+=2;
+      }
+      p=end;
+    }
+    if(!notes.length) throw new Error("No notes were found in this MIDI file.");
+    return {div:div, notes:notes.filter(n=>n.midi!==undefined && !/:9$/.test(n.g)), ts:tsig};
+  }
+  function midiToMeasures(m){
+    const tsUse=m.ts||(bars.length? ts.num+"/"+ts.den : "4/4"), [a,b]=tsUse.split("/").map(Number), barQ=a*4/b;
+    const pick=(bars.length&&bars[0].pickup)? bars[0].n*4/ts.den : 0, measures=[], groups={};
+    m.notes.forEach(x=>{
+      const on=x.start/m.div, dur=Math.max(0.05,((x.end==null?x.start+m.div:x.end)-x.start)/m.div);
+      let mi,o; if(pick && on<pick-1e-6){ mi=0; o=on; } else { const r=on-pick; mi=(pick?1:0)+Math.floor(r/barQ+1e-6); o=r-(mi-(pick?1:0))*barQ; }
+      const n={on:o,dur:dur,midi:x.midi,g:x.g,mel:false};
+      (measures[mi]=measures[mi]||[]).push(n); (groups[x.g]=groups[x.g]||[]).push(n);
+    });
+    for(let i=0;i<measures.length;i++) measures[i]=measures[i]||[];
+    return {measures:measures, ts:tsUse, groups:groups};
+  }
+  // which notes are the melody: the highest voice if the file has several, otherwise the top note of each chord
+  function markMelody(r){
+    const keys=Object.keys(r.groups).filter(k=>r.groups[k].length);
+    if(keys.length>1){
+      const avg=k=>r.groups[k].reduce((s,n)=>s+n.midi,0)/r.groups[k].length;
+      const top=keys.reduce((a,b)=>avg(b)>avg(a)?b:a); r.groups[top].forEach(n=>n.mel=true);
+    } else {
+      r.measures.forEach(ms=>{ const by={}; ms.forEach(n=>{ const k=n.on.toFixed(3); if(!by[k]||n.midi>by[k].midi) by[k]=n; }); Object.values(by).forEach(n=>n.mel=true); });
+    }
+  }
+  // ---- loading ----
+  function b64(buf){ let s=""; const u=new Uint8Array(buf); for(let i=0;i<u.length;i+=0x8000) s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000)); return btoa(s); }
+  function unb64(s){ const bin=atob(s), u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return u.buffer; }
+  async function loadNotes(name,buf,remember){
+    const head=new Uint8Array(buf.slice(0,4)), sig=String.fromCharCode.apply(null,head);
+    let r;
+    if(sig==="MThd"){ r=midiToMeasures(parseMidi(buf)); r.kind="MIDI"; }
+    else if(head[0]===0x50&&head[1]===0x4b){ r=parseMusicXML(await unzipMxl(buf)); r.kind="MusicXML"; }
+    else { r=parseMusicXML(new TextDecoder().decode(buf)); r.kind="MusicXML"; }
+    markMelody(r);
+    const count=r.measures.reduce((s,m)=>s+m.length,0);
+    if(!count) throw new Error("No playable notes were found in this file.");
+    NOTES={name:name,measures:r.measures,ts:r.ts,count:count,kind:r.kind,loose:!bars.length};
+    for(const k in ksCache) delete ksCache[k];
+    if(!bars.length && r.ts && TIMESIGS.includes(r.ts)) setTimeSig(r.ts);
+    $("notesChk").checked=true;
+    if(remember){ try{ localStorage.setItem(NOTES_KEY+(bars.length?srcName:"_last"), JSON.stringify({name:name,data:b64(buf)})); }catch(e){} }
+    showNotesInfo();
+  }
+  function showNotesInfo(){
+    const has=!!NOTES; $("notesBtn").classList.toggle("hidden",!has); $("notesClear").classList.toggle("hidden",!has);
+    $("notesOpts").classList.toggle("hidden",!has); $("notesBtn").classList.toggle("on",notesOn());
+    if(!has){ $("notesInfo").innerHTML="No note file loaded yet."; $("notesInfo").className="v"; return; }
+    const nm=NOTES.measures.length; let msg="<b>"+NOTES.name+"</b> – "+NOTES.count+" notes in "+nm+" bars ("+NOTES.kind+")";
+    let warn=false;
+    if(bars.length && bars.length!==nm){ warn=true; msg+="<br>The score shows "+bars.length+" bars but the note file has "+nm+". Bars are matched in order, so check that the notes line up – use Fix bars on the score if a bar is missing or extra."; }
+    else if(bars.length) msg+="<br>Matched bar for bar with your score.";
+    else msg+="<br>No score loaded – the notes play on their own with the metronome.";
+    if(NOTES.ts && bars.length && NOTES.ts!==ts.num+"/"+ts.den){ warn=true; msg+="<br>The note file is in "+NOTES.ts+" but the score is set to "+ts.num+"/"+ts.den+"."; }
+    $("notesInfo").innerHTML=msg; $("notesInfo").className= warn? "v warn":"v";
+  }
+  async function notesFile(file){
+    if(running) stop();
+    $("notesInfo").textContent="Reading “"+file.name+"”…";
+    try{ await loadNotes(file.name, await file.arrayBuffer(), true); }
+    catch(e){ NOTES=null; showNotesInfo(); $("notesInfo").textContent=e.message||String(e); $("notesInfo").className="v warn"; }
+  }
+  async function restoreNotes(key){
+    try{ const s=JSON.parse(localStorage.getItem(NOTES_KEY+key)||"null"); if(!s) return false; await loadNotes(s.name,unb64(s.data),false); NOTES.loose=false; return true; }catch(e){ return false; }
+  }
+  function notesForScore(){ // called after a score is loaded
+    if(running) stop();
+    restoreNotes(srcName).then(ok=>{
+      if(!ok && NOTES && NOTES.loose){ NOTES.loose=false; try{ const last=localStorage.getItem(NOTES_KEY+"_last"); if(last) localStorage.setItem(NOTES_KEY+srcName,last); }catch(e){} }
+      else if(!ok) NOTES=null;
+      showNotesInfo();
+    });
+  }
+
   // ---------------- scheduler ----------------
   function scheduler(){
     while(nextTime < ctx.currentTime+0.12){
@@ -883,9 +1124,14 @@ function dewarp(g,W,H){
         if(lvl>=0) sound(nextTime,lvl);
         vis.push({t:nextTime,count:true,pos:pos,dur:dur}); countLeft--; nextTime+=dur; continue;
       }
-      if(!timeline.length){ // free metronome
-        const lvl=levelFor(tickInSeg,false); if(lvl>=0) sound(nextTime,lvl);
-        vis.push({t:nextTime,free:true,pos:tickInSeg,dur:dur}); nextTime+=dur; tickInSeg=(tickInSeg+1)%ts.num;
+      if(!timeline.length){ // free metronome (plays the note file on its own if one is loaded)
+        if(tickInSeg===0 && notesOn()){
+          if(freeMeasure>=NOTES.measures.length){ vis.push({t:nextTime,end:true}); clearInterval(timer); timer=null; return; }
+          playMeasure(freeMeasure,nextTime);
+        }
+        const lvl=levelFor(tickInSeg,false); if(lvl>=0 && clicksOn()) sound(nextTime,lvl);
+        vis.push({t:nextTime,free:true,pos:tickInSeg,dur:dur,m:notesOn()?freeMeasure:null}); nextTime+=dur; tickInSeg=(tickInSeg+1)%ts.num;
+        if(tickInSeg===0) freeMeasure++;
         if(tickInSeg===0) trainerBar(); continue;
       }
       if(tlIndex>=timeline.length){
@@ -894,7 +1140,8 @@ function dewarp(g,W,H){
       }
       const e=timeline[tlIndex], b=bars[e.bar], pos=ts.num-b.n+tickInSeg;
       if(tickInSeg===0 && !b.pickup) trainerBar();
-      const lvl=levelFor(pos,false); if(lvl>=0) sound(nextTime,lvl);
+      if(tickInSeg===0) playMeasure(e.bar,nextTime);
+      const lvl=levelFor(pos,false); if(lvl>=0 && clicksOn()) sound(nextTime,lvl);
       vis.push({t:nextTime,e:e,k:tickInSeg,pos:pos,dur:tickDur()});
       nextTime+=tickDur(); tickInSeg++; if(tickInSeg>=b.n){ tickInSeg=0; tlIndex++; }
     }
@@ -917,7 +1164,7 @@ function dewarp(g,W,H){
       flash(v.pos,v.dur);
       if(v.count){ const di=dotFor(v.pos); if(di>=0){ $("countin").textContent=di+1; $("countin").classList.add("show"); } setWhere("Count-in","Get ready…"); continue; }
       $("countin").classList.remove("show");
-      if(v.free){ setWhere("Playing", ts.num+"/"+ts.den); continue; }
+      if(v.free){ setWhere(v.m!=null?"Bar "+(v.m+1):"Playing", v.m!=null?"Notes · "+ts.num+"/"+ts.den:ts.num+"/"+ts.den); continue; }
       curEvt=v;
       if(lastBar!==v.e.bar){
         if(lastBar>=0 && bars[lastBar] && bars[lastBar].el) bars[lastBar].el.classList.remove("now");
@@ -949,14 +1196,14 @@ function dewarp(g,W,H){
     if(editing) $("editBtn").click();
     ensureAudio(); timeline=buildTimeline(); startIndex=0;
     if(startBar!==null && !$("loopChk").checked){ const i=timeline.findIndex(e=>e.bar===startBar); if(i>=0) startIndex=i; }
-    running=true; tlIndex=startIndex; tickInSeg=0; vis.length=0; barCounter=0; lastBar=-1; curEvt=null;
+    running=true; tlIndex=startIndex; tickInSeg=0; freeMeasure=0; if(notesOn()){ noteChain(); prewarmNotes(); } vis.length=0; barCounter=0; lastBar=-1; curEvt=null;
     if($("trChk").checked){ trainer=true; setBpm(Math.max(30,targetBpm*parseInt($("trStart").value,10)/100),false); trainerStatus(); }
     let ci=0; if($("countChk").checked){ ci=ts.num; if(timeline.length){ const fb=bars[timeline[tlIndex].bar]; if(fb.n<ts.num) ci+=ts.num-fb.n; } }
     countTotal=countLeft=ci; nextTime=ctx.currentTime+0.1;
     timer=setInterval(scheduler,25); scheduler(); $("startBtn").textContent="Stop"; raf=requestAnimationFrame(draw);
   }
   function stop(){
-    running=false; releaseExtras(); if(timer) clearInterval(timer); timer=null; cancelAnimationFrame(raf); $("startBtn").textContent="Start";
+    running=false; stopAllNotes(); releaseExtras(); if(timer) clearInterval(timer); timer=null; cancelAnimationFrame(raf); $("startBtn").textContent="Start";
     [...$("beats").children].forEach(d=>d.classList.remove("on"));
     if(lastBar>=0 && bars[lastBar] && bars[lastBar].el) bars[lastBar].el.classList.remove("now"); lastBar=-1;
     document.querySelectorAll(".cursor").forEach(c=>c.classList.remove("show")); $("countin").classList.remove("show"); curEvt=null; vis.length=0;
@@ -997,6 +1244,16 @@ function dewarp(g,W,H){
     const fe=document.fullscreenElement||document.webkitFullscreenElement, ex=document.exitFullscreen||document.webkitExitFullscreen;
     if(fe&&ex){ try{ const pr=ex.call(document); if(pr&&pr.catch) pr.catch(()=>{}); }catch(e){} }
   }
+  $("notesIn").addEventListener("change",e=>{ const f=e.target.files[0]; if(f) notesFile(f); e.target.value=""; });
+  (function(){ const d=$("notesDrop");
+    ["dragenter","dragover"].forEach(ev=>d.addEventListener(ev,e=>{ e.preventDefault(); e.stopPropagation(); d.classList.add("over"); }));
+    ["dragleave","drop"].forEach(ev=>d.addEventListener(ev,e=>{ e.preventDefault(); e.stopPropagation(); d.classList.remove("over"); }));
+    d.addEventListener("drop",e=>{ const f=e.dataTransfer.files[0]; if(f) notesFile(f); });
+  })();
+  $("notesChk").addEventListener("change",()=>{ if(!notesOn()) stopAllNotes(); showNotesInfo(); });
+  $("notesBtn").addEventListener("click",()=>{ $("notesChk").checked=!$("notesChk").checked; if(!notesOn()) stopAllNotes(); showNotesInfo(); });
+  $("notesVol").addEventListener("input",setNotesVol);
+  $("notesClear").addEventListener("click",()=>{ if(running) stop(); try{ localStorage.removeItem(NOTES_KEY+(bars.length?srcName:"_last")); }catch(e){} NOTES=null; showNotesInfo(); });
   $("fsBtn").addEventListener("click",enterFs);
   $("fsExit").addEventListener("click",exitFs);
   ["fullscreenchange","webkitfullscreenchange"].forEach(ev=>document.addEventListener(ev,()=>{ if(!(document.fullscreenElement||document.webkitFullscreenElement)) document.body.classList.remove("fs"); }));
@@ -1006,12 +1263,14 @@ function dewarp(g,W,H){
     else if(e.code==="ArrowUp"){ e.preventDefault(); setBpm(bpm+1,true); }
     else if(e.code==="ArrowDown"){ e.preventDefault(); setBpm(bpm-1,true); }
     else if(e.key==="t"||e.key==="T"){ tap(); }
+    else if((e.key==="n"||e.key==="N") && NOTES){ $("notesBtn").click(); }
     else if(e.code==="Home"){ e.preventDefault(); $("rewBtn").click(); }
     else if(e.key==="f"||e.key==="F"){ if($("scoreCard").classList.contains("hidden")) return; document.body.classList.contains("fs")?exitFs():enterFs(); }
     else if(e.code==="Escape"&&document.body.classList.contains("fs")){ exitFs(); }
   });
 
   load(); setTimeSig("4/4"); setBpm(90,true);
+  restoreNotes("_last").then(()=>showNotesInfo());
 })();
 </script>
 </body>
