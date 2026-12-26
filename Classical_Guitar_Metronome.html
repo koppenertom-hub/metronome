@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Classical Guitar Metronome</title>
+<style>
+:root{
+  --bg:#f6f1ea; --card:#fffdf9; --ink:#2b2118; --muted:#7a6a5a; --accent:#a0522d;
+  --accent-ink:#ffffff; --line:#e3d8ca; --dot:#e8ddcf; --dot-on:#c9864f; --dot-accent:#a0522d;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#1b1612; --card:#26201a; --ink:#f3e9dd; --muted:#b3a291; --accent:#d9894f;
+    --accent-ink:#1b1612; --line:#3a3027; --dot:#3a3027; --dot-on:#b9733f; --dot-accent:#e39a5f;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,"Times New Roman",serif;}
+main{max-inline-size:760px;margin-inline:auto;padding:24px 16px 48px}
+h1{font-weight:normal;font-size:1.6rem;margin:0 0 4px;text-align:center}
+.sub{color:var(--muted);text-align:center;margin:0 0 20px;font-style:italic}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-block-end:16px}
+.tempo-name{text-align:center;font-size:1.5rem;font-style:italic;color:var(--accent);min-block-size:1.8rem}
+.bpm{text-align:center;font-size:5rem;line-height:1;margin:6px 0 0;font-variant-numeric:tabular-nums}
+.bpm small{font-size:1rem;color:var(--muted)}
+.range-hint{text-align:center;color:var(--muted);font-size:.9rem;margin-block-end:12px}
+.row{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+button,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer}
+button:hover,select:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-size:1.3rem;padding:12px 40px;border-radius:999px}
+input[type=range]{inline-size:100%;accent-color:var(--accent)}
+.beats{display:flex;justify-content:center;gap:12px;margin:18px 0 6px}
+.beat{inline-size:26px;block-size:26px;border-radius:50%;background:var(--dot);transition:transform .06s}
+.beat.first{outline:2px solid var(--dot-accent);outline-offset:2px}
+.beat.on{background:var(--dot-on);transform:scale(1.25)}
+.beat.first.on{background:var(--dot-accent)}
+.pendulum{block-size:90px;position:relative;overflow:hidden}
+.arm{position:absolute;inset-block-end:0;inset-inline-start:50%;inline-size:4px;block-size:84px;margin-inline-start:-2px;background:var(--muted);transform-origin:50% 100%;border-radius:2px}
+.arm::before{content:"";position:absolute;inset-block-start:14px;inset-inline-start:-7px;inline-size:18px;block-size:12px;background:var(--accent);border-radius:3px}
+.modes{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.modes button{text-align:start;padding:8px 10px}
+.modes button span{display:block;font-size:.8rem;color:var(--muted)}
+.modes button.active{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.modes button.active span{color:var(--accent-ink)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+label{display:block;font-size:.9rem;color:var(--muted);margin-block-end:4px}
+.field select{inline-size:100%}
+h2{font-size:1.05rem;font-weight:normal;margin:0 0 12px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+.check{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:1rem}
+.note{color:var(--muted);font-size:.85rem;margin-block-start:10px}
+.trainer-status{color:var(--accent);font-size:.95rem;margin-block-start:8px;min-block-size:1.2rem}
+kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:.85em}
+</style>
+</head>
+<body>
+<main>
+  <h1>Classical Guitar Metronome</h1>
+  <p class="sub">Choose a tempo marking, or set your own speed</p>
+
+  <section class="card">
+    <div class="tempo-name" id="tempoName">Andantino</div>
+    <div class="bpm"><span id="bpmVal">90</span> <small>BPM</small></div>
+    <div class="range-hint" id="rangeHint"></div>
+    <input type="range" id="bpmSlider" min="30" max="220" value="90" aria-label="Tempo in beats per minute">
+    <div class="row" style="margin-block-start:10px">
+      <button id="minus5">−5</button><button id="minus1">−1</button>
+      <button class="primary" id="startBtn">Start</button>
+      <button id="plus1">+1</button><button id="plus5">+5</button>
+    </div>
+    <div class="beats" id="beats"></div>
+    <div class="pendulum"><div class="arm" id="arm"></div></div>
+    <div class="row"><button id="tapBtn">Tap tempo</button></div>
+    <p class="note" style="text-align:center">Shortcuts: <kbd>Space</kbd> start/stop · <kbd>↑</kbd>/<kbd>↓</kbd> ±1 BPM · <kbd>T</kbd> tap</p>
+  </section>
+
+  <section class="card">
+    <h2>Tempo markings</h2>
+    <div class="modes" id="modes"></div>
+    <p class="note">Each marking jumps to a typical speed; the range shows where that marking usually sits. Andantino is a little faster than Andante. Check your edition if it prints a metronome mark.</p>
+  </section>
+
+  <section class="card">
+    <h2>Rhythm &amp; sound</h2>
+    <div class="grid2">
+      <div class="field"><label for="meter">Time signature</label>
+        <select id="meter">
+          <option value="2">2/4</option><option value="3">3/4</option><option value="4" selected>4/4</option>
+          <option value="6">6/8 (count in 6)</option><option value="2c">6/8 (count in 2)</option>
+          <option value="1">No accent (1 beat)</option>
+        </select></div>
+      <div class="field"><label for="subdiv">Subdivision</label>
+        <select id="subdiv">
+          <option value="1" selected>None (beats only)</option><option value="2">Eighths</option>
+          <option value="3">Triplets</option><option value="4">Sixteenths</option>
+        </select></div>
+      <div class="field"><label for="sound">Sound</label>
+        <select id="sound">
+          <option value="wood" selected>Woodblock</option><option value="click">Click</option><option value="beep">Beep</option>
+        </select></div>
+      <div class="field"><label for="vol">Volume</label><input type="range" id="vol" min="0" max="100" value="70"></div>
+    </div>
+    <div class="row" style="justify-content:flex-start;margin-block-start:12px">
+      <label class="check"><input type="checkbox" id="accentChk" checked> Accent the first beat</label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Practice trainer</h2>
+    <p class="note" style="margin-block-start:0">Start slower than your target and let the metronome speed up step by step. Useful for building a passage up to tempo.</p>
+    <div class="grid2">
+      <div class="field"><label for="trStart">Start at</label>
+        <select id="trStart"><option value="60">60% of target</option><option value="70" selected>70% of target</option><option value="80">80% of target</option><option value="90">90% of target</option></select></div>
+      <div class="field"><label for="trStep">Increase by</label>
+        <select id="trStep"><option value="1">1 BPM</option><option value="2" selected>2 BPM</option><option value="4">4 BPM</option><option value="5">5 BPM</option></select></div>
+      <div class="field"><label for="trBars">Every</label>
+        <select id="trBars"><option value="2">2 bars</option><option value="4" selected>4 bars</option><option value="8">8 bars</option><option value="16">16 bars</option></select></div>
+    </div>
+    <div class="row" style="justify-content:flex-start;margin-block-start:12px">
+      <label class="check"><input type="checkbox" id="trChk"> Use the trainer (target = the tempo set above)</label>
+    </div>
+    <div class="trainer-status" id="trStatus"></div>
+  </section>
+</main>
+
+<script>
+(function(){
+  const MODES = [
+    {name:"Grave", range:[25,45], def:40},
+    {name:"Largo", range:[40,60], def:50},
+    {name:"Larghetto", range:[60,66], def:63},
+    {name:"Adagio", range:[66,76], def:70},
+    {name:"Andante", range:[76,108], def:80},
+    {name:"Andantino", range:[80,108], def:90},
+    {name:"Moderato", range:[108,120], def:112},
+    {name:"Allegretto", range:[112,120], def:116},
+    {name:"Allegro", range:[120,156], def:132},
+    {name:"Vivace", range:[156,176], def:164},
+    {name:"Presto", range:[168,200], def:184}
+  ];
+  const $ = id => document.getElementById(id);
+  let bpm = 90, targetBpm = 90, running = false, ctx = null, master = null;
+  let nextTime = 0, tickIndex = 0, timer = null, selectedMode = "Andantino";
+  let trainerActive = false, barCount = 0;
+  const visQueue = [];
+
+  // Build tempo buttons
+  const modesEl = $("modes");
+  MODES.forEach(m => {
+    const b = document.createElement("button");
+    b.innerHTML = m.name + "<span>" + m.range[0] + "–" + m.range[1] + " BPM</span>";
+    b.dataset.name = m.name;
+    b.addEventListener("click", () => { selectedMode = m.name; setBpm(m.def, true); });
+    modesEl.appendChild(b);
+  });
+
+  function modeFor(v){
+    const sel = MODES.find(m => m.name === selectedMode);
+    if (sel && v >= sel.range[0] && v <= sel.range[1]) return sel;
+    return MODES.find(m => v >= m.range[0] && v <= m.range[1]) || null;
+  }
+
+  function setBpm(v, isTarget){
+    v = Math.max(30, Math.min(220, Math.round(v)));
+    bpm = v;
+    if (isTarget !== false) { targetBpm = v; if (trainerActive) stopTrainer(); }
+    $("bpmVal").textContent = v;
+    $("bpmSlider").value = v;
+    const m = modeFor(v);
+    if (m) selectedMode = m.name;
+    $("tempoName").textContent = m ? m.name : "";
+    $("rangeHint").textContent = m ? ("Typical range " + m.range[0] + "–" + m.range[1] + " BPM") : "Custom tempo";
+    [...modesEl.children].forEach(b => b.classList.toggle("active", m && b.dataset.name === m.name));
+  }
+
+  // Meter
+  function meterInfo(){
+    const v = $("meter").value;
+    if (v === "2c") return {beats:2, sub:3}; // compound 6/8 felt in 2
+    return {beats:parseInt(v,10), sub:null};
+  }
+  function buildBeats(){
+    const el = $("beats"); el.innerHTML = "";
+    const n = meterInfo().beats;
+    for (let i=0;i<n;i++){ const d=document.createElement("div"); d.className="beat"+(i===0&&n>1?" first":""); el.appendChild(d); }
+  }
+
+  // Audio
+  function ensureAudio(){
+    if (!ctx){
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      master = ctx.createGain(); master.connect(ctx.destination);
+    }
+    master.gain.value = Math.pow($("vol").value/100, 1.5);
+    if (ctx.state === "suspended") ctx.resume();
+  }
+  function playSound(time, level){ // level: 2 accent, 1 beat, 0 subdivision
+    const type = $("sound").value;
+    const g = ctx.createGain(); g.connect(master);
+    const peak = level===2 ? 1.0 : level===1 ? 0.65 : 0.3;
+    if (type === "beep"){
+      const o = ctx.createOscillator(); o.type="sine";
+      o.frequency.value = level===2 ? 1320 : level===1 ? 880 : 660;
+      g.gain.setValueAtTime(0.0001,time); g.gain.exponentialRampToValueAtTime(peak*0.6,time+0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001,time+0.08);
+      o.connect(g); o.start(time); o.stop(time+0.1);
+    } else if (type === "click"){
+      const len = Math.floor(ctx.sampleRate*0.02);
+      const buf = ctx.createBuffer(1,len,ctx.sampleRate); const d = buf.getChannelData(0);
+      for (let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,6);
+      const s = ctx.createBufferSource(); s.buffer = buf;
+      const f = ctx.createBiquadFilter(); f.type="highpass"; f.frequency.value = level===2?3000:level===1?2000:1500;
+      g.gain.value = peak; s.connect(f); f.connect(g); s.start(time);
+    } else { // wood
+      const o = ctx.createOscillator(); o.type="triangle";
+      const f0 = level===2 ? 1600 : level===1 ? 1100 : 800;
+      o.frequency.setValueAtTime(f0,time); o.frequency.exponentialRampToValueAtTime(f0*0.6,time+0.05);
+      g.gain.setValueAtTime(0.0001,time); g.gain.exponentialRampToValueAtTime(peak,time+0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001,time+0.06);
+      o.connect(g); o.start(time); o.stop(time+0.07);
+    }
+  }
+
+  function ticksPerBeat(){
+    const mi = meterInfo();
+    if (mi.sub) return mi.sub;           // 6/8 in 2 -> eighths shown as triplet feel
+    return parseInt($("subdiv").value,10);
+  }
+
+  function scheduler(){
+    while (nextTime < ctx.currentTime + 0.12){
+      const mi = meterInfo(), tpb = ticksPerBeat();
+      const ticksPerBar = mi.beats * tpb;
+      const pos = tickIndex % ticksPerBar;
+      const beat = Math.floor(pos / tpb), isBeat = pos % tpb === 0;
+      let level = 0;
+      if (isBeat) level = (beat===0 && mi.beats>1 && $("accentChk").checked) ? 2 : 1;
+      if (isBeat || tpb > 1) playSound(nextTime, level);
+      if (isBeat) visQueue.push({time:nextTime, beat, beats:mi.beats});
+      // trainer: at bar boundary
+      if (pos === 0 && tickIndex > 0 && trainerActive){
+        barCount++;
+        const every = parseInt($("trBars").value,10);
+        if (barCount % every === 0 && bpm < targetBpm){
+          setBpm(Math.min(targetBpm, bpm + parseInt($("trStep").value,10)), false);
+          updateTrainerStatus();
+        }
+      }
+      nextTime += 60 / bpm / tpb;
+      tickIndex++;
+    }
+  }
+
+  let lastBeatTime = 0, beatDur = 1, swingDir = 1, rafId = null;
+  function draw(){
+    if (!running) return;
+    const now = ctx.currentTime;
+    while (visQueue.length && visQueue[0].time <= now){
+      const v = visQueue.shift();
+      const dots = $("beats").children;
+      [...dots].forEach((d,i)=>d.classList.toggle("on", i===v.beat));
+      setTimeout(()=>{ if(dots[v.beat]) dots[v.beat].classList.remove("on"); }, Math.min(120, 30000/bpm));
+      lastBeatTime = v.time; beatDur = 60/bpm; swingDir = (v.beat % 2 === 0) ? 1 : -1;
+    }
+    const p = Math.min(1, (now - lastBeatTime)/beatDur);
+    const angle = 28 * Math.cos(Math.PI * p) * -swingDir;
+    $("arm").style.transform = "rotate(" + angle + "deg)";
+    rafId = requestAnimationFrame(draw);
+  }
+
+  function start(){
+    ensureAudio();
+    running = true; tickIndex = 0; barCount = 0; visQueue.length = 0;
+    if ($("trChk").checked){
+      trainerActive = true;
+      setBpm(Math.max(30, targetBpm * parseInt($("trStart").value,10)/100), false);
+      updateTrainerStatus();
+    }
+    nextTime = ctx.currentTime + 0.08;
+    timer = setInterval(scheduler, 25); scheduler();
+    $("startBtn").textContent = "Stop";
+    rafId = requestAnimationFrame(draw);
+  }
+  function stop(){
+    running = false; clearInterval(timer); cancelAnimationFrame(rafId);
+    $("startBtn").textContent = "Start";
+    [...$("beats").children].forEach(d=>d.classList.remove("on"));
+    $("arm").style.transform = "rotate(0deg)";
+    if (trainerActive){ stopTrainer(); setBpm(targetBpm, true); }
+  }
+  function stopTrainer(){ trainerActive = false; $("trStatus").textContent = ""; }
+  function updateTrainerStatus(){
+    $("trStatus").textContent = bpm >= targetBpm
+      ? "Target reached: " + targetBpm + " BPM"
+      : "Building up: " + bpm + " → " + targetBpm + " BPM";
+  }
+
+  // Tap tempo
+  let taps = [];
+  function tap(){
+    const t = performance.now();
+    taps = taps.filter(x => t - x < 2500); taps.push(t);
+    if (taps.length >= 2){
+      const iv = []; for (let i=1;i<taps.length;i++) iv.push(taps[i]-taps[i-1]);
+      const avg = iv.reduce((a,b)=>a+b,0)/iv.length;
+      selectedMode = ""; setBpm(60000/avg, true);
+    }
+  }
+
+  // Wiring
+  $("startBtn").addEventListener("click", () => running ? stop() : start());
+  $("bpmSlider").addEventListener("input", e => { selectedMode=""; setBpm(+e.target.value, true); });
+  $("minus5").addEventListener("click", () => setBpm(bpm-5, true));
+  $("minus1").addEventListener("click", () => setBpm(bpm-1, true));
+  $("plus1").addEventListener("click", () => setBpm(bpm+1, true));
+  $("plus5").addEventListener("click", () => setBpm(bpm+5, true));
+  $("tapBtn").addEventListener("click", tap);
+  $("meter").addEventListener("change", () => { buildBeats(); tickIndex = 0; $("subdiv").disabled = $("meter").value === "2c"; });
+  $("vol").addEventListener("input", () => { if (master) master.gain.value = Math.pow($("vol").value/100,1.5); });
+  $("trChk").addEventListener("change", () => { if (running){ stop(); start(); } });
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
+    if (e.code === "Space"){ e.preventDefault(); running ? stop() : start(); }
+    else if (e.code === "ArrowUp"){ e.preventDefault(); setBpm(bpm+1, true); }
+    else if (e.code === "ArrowDown"){ e.preventDefault(); setBpm(bpm-1, true); }
+    else if (e.key === "t" || e.key === "T"){ tap(); }
+  });
+
+  buildBeats();
+  setBpm(90, true);
+})();
+</script>
+</body>
+</html>
